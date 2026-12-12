@@ -1,0 +1,45 @@
+// ============================================================================
+// AWS Credential Compromise Threat Hunt (BOTS v3 / MITRE ATT&CK T1078.004)
+// Target: arn:aws:iam::622676721278:user/web_admin (Key: AKIAJOGCDXJ5NW5PXUPA)
+// ============================================================================
+
+// 1. Baseline CloudTrail API activity
+index=botsv3 sourcetype="aws:cloudtrail" earliest=0
+| stats count by eventName
+| sort -count
+
+// 2. Identity and ARN volume across CloudTrail
+index=botsv3 sourcetype="aws:cloudtrail" earliest=0
+| stats count by userIdentity.arn
+| sort -count
+
+// 3. Inspect a specific ARN timeline (example: splunk_access)
+index=botsv3 sourcetype="aws:cloudtrail" earliest=0 "userIdentity.arn"="arn:aws:iam::622676721278:user/splunk_access"
+| table _time eventName sourceIPAddress userAgent
+| sort _time
+
+// 4. Success vs. failure breakdown across all CloudTrail identities
+index=botsv3 sourcetype="aws:cloudtrail" earliest=0
+| eval status=if(isnotnull(errorCode), "failure", "success")
+| stats count by userIdentity.arn eventName errorCode status
+| sort -count
+
+// 5. Suspect breakdown for web_admin by IP, user agent, action, and error code
+index=botsv3 sourcetype="aws:cloudtrail" earliest=0 "userIdentity.arn"="arn:aws:iam::622676721278:user/web_admin"
+| eval status=if(isnotnull(errorCode), "failure", "success")
+| stats count by sourceIPAddress userAgent eventName status errorCode
+| sort -count
+
+// 6. Successful web_admin calls (no errorCode) and access keys used
+index=botsv3 sourcetype="aws:cloudtrail" earliest=0 "userIdentity.arn"="arn:aws:iam::622676721278:user/web_admin" NOT errorCode=*
+| stats count by eventName sourceIPAddress userAgent "userIdentity.accessKeyId"
+| sort -count
+
+// 7. Key occurrences across all sourcetypes in botsv3
+index=botsv3 earliest=0 "AKIAJOGCDXJ5NW5PXUPA"
+| stats count by sourcetype
+| sort -count
+
+// 8. Trace SMTP leak alert (AWS Case 5244329601) and osquery aws_ir containment
+index=botsv3 earliest=0 "AKIAJOGCDXJ5NW5PXUPA" sourcetype IN ("stream:smtp", "osquery:results")
+| table _time sourcetype host subject sender recipient _raw
